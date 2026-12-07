@@ -70,7 +70,13 @@ impl Args {
     pub(super) fn resolve(&mut self) {
         self.radarr_url = env_or("RADARR_URL", self.radarr_url.clone());
         self.sonarr_url = env_or("SONARR_URL", self.sonarr_url.clone());
-        self.maintainerr_url = env_or("MAINTAINERR_URL", self.maintainerr_url.clone());
+        // An explicit empty MAINTAINERR_URL disables Maintainerr (for native
+        // executor deployments that retired it) instead of falling back to the
+        // flag default.
+        self.maintainerr_url = match std::env::var("MAINTAINERR_URL") {
+            Ok(value) => value.trim().to_string(),
+            Err(_) => self.maintainerr_url.clone(),
+        };
         self.seerr_url = env_or("SEERR_URL", self.seerr_url.clone());
         self.prowlarr_url = env_or("PROWLARR_URL", self.prowlarr_url.clone());
         self.sabnzbd_url = env_or("SABNZBD_URL", self.sabnzbd_url.clone());

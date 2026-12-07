@@ -36,7 +36,13 @@ fn show(id: u32, path: Option<&str>, seasons: &[u32]) -> ArrSeries {
             .iter()
             .map(|n| SeriesSeason {
                 season_number: *n,
-                statistics: SeasonStats { episode_file_count: 1, episode_count: 1, total_episode_count: 1, size_on_disk: GB },
+                statistics: SeasonStats {
+                    episode_file_count: 1,
+                    episode_count: 1,
+                    total_episode_count: 1,
+                    size_on_disk: GB,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .collect(),

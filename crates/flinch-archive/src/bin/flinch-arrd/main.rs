@@ -213,23 +213,31 @@ async fn cycle(args: &Args, http: &reqwest::Client, settings: &flinch_archive::d
     let mut sync_items: Vec<SyncItem> = handoff::sync_items(&cards, &plex_ids, &play_keys);
     let dupes_plex = dupes::Plex { content: &plex_content, play_keys: &play_keys, history: &plex_history_rows };
     let dupes_found = dupes::find(http, args, &settings.dupes, &movies, dupes_plex, &mut sync_items).await;
-    let observed = mx::observe(&mut api, &sync_items, &titles, &owned).await;
-    if let (Err(error), flinch_archive::executor::Executor::Maintainerr) = (&observed, settings.executor) {
+    let skip_maintainerr = settings.executor == flinch_archive::executor::Executor::Native && args.maintainerr_url.trim().is_empty();
+    let observed = if skip_maintainerr { None } else { Some(mx::observe(&mut api, &sync_items, &titles, &owned).await) };
+    if let (Some(Err(error)), flinch_archive::executor::Executor::Maintainerr) = (&observed, settings.executor) {
         eprintln!("[flinch-arrd] maintainerr unreadable, nothing is synced this cycle: {error}");
     }
     // Where each titled collection leads (route, window), for the item view.
-    let destinations = observed.as_ref().map(|observed| mx::destinations(&observed.collections, &titles)).unwrap_or_default();
+    let destinations = observed
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(|observed| mx::destinations(&observed.collections, &titles))
+        .unwrap_or_default();
     // Unreadable Maintainerr: the keeps last observed stand in, so an outage
-    // never turns an operator's keeper into a candidate.
+    // never turns an operator's keeper into a candidate. When Maintainerr is
+    // deliberately unconfigured under the native executor, keep tags/Plex pins
+    // are the source of truth.
     let operator_keeps = match &observed {
-        Ok(observed) => {
+        None => std::collections::BTreeSet::new(),
+        Some(Ok(observed)) => {
             let keeps = mx::operator_keeps(&sync_items, observed, &owned);
             if let Err(error) = mx::write_operator_keeps(&state_dir(), &keeps) {
                 eprintln!("[flinch-arrd] operator-keeps.json write failed: {error}");
             }
             keeps
         }
-        Err(_) => mx::read_operator_keeps(&state_dir()),
+        Some(Err(_)) => mx::read_operator_keeps(&state_dir()),
     };
     // Every keep the operator set counts alike: their own Maintainerr
     // exclusions, and the keep tag as a Plex label or collection.
@@ -336,40 +344,45 @@ async fn cycle(args: &Args, http: &reqwest::Client, settings: &flinch_archive::d
 
     // --- grace streaks, then the hand-off or the native executor ---
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let eligible = native::eligible(settings, observed.is_ok(), &report, &handed, interval_s, now, dry_run)?;
+    let maintainerr_readable = observed.as_ref().is_some_and(Result::is_ok);
+    let eligible = native::eligible(settings, maintainerr_readable, &report, &handed, interval_s, now, dry_run)?;
 
     let by_id: HashMap<&str, &SyncItem> = sync_items.iter().map(|item| (item.card_id.as_str(), item)).collect();
-    let (sync, native_status) = if settings.executor == flinch_archive::executor::Executor::Native {
-        let cycle = native::Cycle {
-            args,
-            http,
-            settings,
-            library: &library,
-            report: &report,
-            eligible: &eligible,
-            plex_ids: &plex_ids,
-            jellyfin_ids: &jellyfin_ids,
-            health: &health,
-            governance: &governance,
-            torrents: (torrents.session.as_ref(), &torrents.holdings),
-            dry_run,
-        };
-        (mx::SyncSummary { dry_run, ..Default::default() }, Some(native::run(cycle, &mut ledger).await))
-    } else {
-        let handoff = handoff::Handoff {
-            items: &by_id,
-            cards: &cards,
-            report: &report,
-            eligible: &eligible,
-            titles: &titles,
-            caps: mx::Caps::new(settings.max_items, settings.max_gib),
-            enforcing: !dry_run,
-            now,
-            plex_listed: plex_listed.as_ref(),
-            seerr: fetch::maintainerr_seerr_configured(http, args).await,
-            stop_rules: settings.stop_maintainerr_rules,
-        };
-        (handoff::sync(handoff, observed, &mut api, &mut owned, &governance, &mut ledger, operator_keeps.len()).await, None)
+    let (sync, native_status) = match (settings.executor, observed) {
+        (flinch_archive::executor::Executor::Native, _) => {
+            let cycle = native::Cycle {
+                args,
+                http,
+                settings,
+                library: &library,
+                report: &report,
+                eligible: &eligible,
+                plex_ids: &plex_ids,
+                jellyfin_ids: &jellyfin_ids,
+                health: &health,
+                governance: &governance,
+                torrents: (torrents.session.as_ref(), &torrents.holdings),
+                dry_run,
+            };
+            (mx::SyncSummary { dry_run, ..Default::default() }, Some(native::run(cycle, &mut ledger).await))
+        }
+        (flinch_archive::executor::Executor::Maintainerr, Some(observed)) => {
+            let handoff = handoff::Handoff {
+                items: &by_id,
+                cards: &cards,
+                report: &report,
+                eligible: &eligible,
+                titles: &titles,
+                caps: mx::Caps::new(settings.max_items, settings.max_gib),
+                enforcing: !dry_run,
+                now,
+                plex_listed: plex_listed.as_ref(),
+                seerr: fetch::maintainerr_seerr_configured(http, args).await,
+                stop_rules: settings.stop_maintainerr_rules,
+            };
+            (handoff::sync(handoff, observed, &mut api, &mut owned, &governance, &mut ledger, operator_keeps.len()).await, None)
+        }
+        (flinch_archive::executor::Executor::Maintainerr, None) => (mx::SyncSummary { dry_run, ..Default::default() }, None),
     };
     // Moves are FLINCH's own writes, whichever executor deletes.
     let archive_cycle = archive::Cycle { http, args, settings, report: &report, destinations: archive_to, dry_run, interval_s, now };

@@ -40,6 +40,11 @@ pub struct ArchiveCard {
     /// episode's play must not make the files that are left read as watched.
     #[serde(default)]
     pub episodes_on_disk: Option<Vec<u32>>,
+    /// Unix epoch seconds of the next episode scheduled to air in this season,
+    /// from Sonarr's `statistics.nextAiring`. Future timestamps mark an
+    /// actively airing season that must not be evicted or unmonitored mid-run.
+    #[serde(default)]
+    pub next_airing_epoch: Option<u64>,
 
     // Movie-only
     #[serde(default)]

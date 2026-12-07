@@ -196,3 +196,35 @@ fn a_season_of_a_show_that_streams_costs_less_to_lose_and_says_where() {
     assert_eq!(after["sonarr-8-s1"].regret, before["sonarr-8-s1"].regret, "unknown availability: no discount");
     assert!(!after["sonarr-8-s1"].reason.contains("streams"));
 }
+
+#[test]
+fn a_season_still_airing_is_protected_even_when_every_episode_on_disk_is_watched() {
+    let airing = ArchiveCard {
+        id: "sonarr-19-s3".to_string(),
+        season_index: Some(3),
+        episodes_total: Some(2),
+        episodes_watched: Some(2),
+        added_days_ago: 4.0,
+        last_watched_days: Some(1.0),
+        next_airing_epoch: Some(NOW + 5 * 86_400),
+        ..crate::golden::golden_season()
+    };
+    let ended = ArchiveCard {
+        id: "sonarr-19-s2".to_string(),
+        season_index: Some(2),
+        episodes_total: Some(10),
+        episodes_watched: Some(10),
+        added_days_ago: 60.0,
+        last_watched_days: Some(10.0),
+        next_airing_epoch: Some(NOW - 86_400),
+        ..crate::golden::golden_season()
+    };
+    let world = World::new(vec![airing, ended]);
+    let built = world.build(&PlannerConfig::default());
+
+    assert_eq!(built["sonarr-19-s3"].exclusion, Some(Exclusion::Airing));
+    assert!(built["sonarr-19-s3"].protect, "airing season stays protected");
+    assert!(!built["sonarr-19-s3"].finished_on_disk, "airing season cannot bypass grace");
+    assert_eq!(built["sonarr-19-s2"].exclusion, None, "past next_airing_epoch does not block eviction");
+    assert!(built["sonarr-19-s2"].finished_on_disk);
+}

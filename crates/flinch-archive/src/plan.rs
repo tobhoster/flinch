@@ -43,6 +43,9 @@ pub enum Exclusion {
     /// Someone is partway through it: Maintainerr is told never to take it,
     /// so planning it would count bytes that never leave.
     Partway,
+    /// Sonarr reports a future `nextAiring` episode in this season: evicting
+    /// and unmonitoring mid-season would drop episodes that have not aired yet.
+    Airing,
     /// On disk for fewer than the grace period's days.
     Grace {
         days: u32,
@@ -83,6 +86,7 @@ impl std::fmt::Display for Exclusion {
                 write!(f, "Pinned: kept on request until {}", crate::notify::utc_date(until / 86_400))
             }
             Self::Partway => f.write_str("Someone is partway through it"),
+            Self::Airing => f.write_str("Season is still airing"),
             Self::Grace { days } => write!(f, "In its {days}-day grace period"),
             Self::NotInPlex => f.write_str("Not matched in the media server"),
             Self::NoGovernedDisk => f.write_str("On no governed disk"),
