@@ -16,6 +16,7 @@ fn candidate(id: &str, title: &str, volume: &str, gib: u64, regret: f64) -> Medi
         regret: Regret::new(regret, 1.0, 1.0),
         reason: String::new(),
         age_days: 400.0,
+        last_watched_days: None,
         exclusion: None,
         sequence: None,
         handed: false,

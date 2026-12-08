@@ -79,10 +79,12 @@ pub(super) fn usable<'a>(units: &'a [Unit], open: &[bool], moves: &'a Moves, qua
         .enumerate()
         .filter_map(|(group, candidate)| {
             let volume = units.get(*candidate.members.first()?)?.volume.as_str();
-            let fits = candidate
-                .members
-                .iter()
-                .all(|&index| open.get(index).copied().unwrap_or(false) && units[index].force.is_none() && units[index].volume == volume);
+            let fits = candidate.members.iter().all(|&index| {
+                open.get(index).copied().unwrap_or(false)
+                    && units[index].force.is_none()
+                    && !units[index].always_evict
+                    && units[index].volume == volume
+            });
             if !fits || volume == candidate.archive {
                 return None;
             }
@@ -108,14 +110,17 @@ pub(super) fn usable<'a>(units: &'a [Unit], open: &[bool], moves: &'a Moves, qua
 pub(super) fn greedy_moves(
     units: &[Unit],
     open: &[bool],
+    always: &[bool],
     need: &BTreeMap<&str, u64>,
     quantum: u64,
     usable: &[Usable],
     moves: &Moves,
 ) -> Vec<usize> {
     let mut covered: BTreeMap<&str, u64> = BTreeMap::new();
-    for (unit, _) in units.iter().zip(open).filter(|(unit, open)| **open && matches!(unit.force, Some(Force::Must | Force::Prefer))) {
-        *covered.entry(unit.volume.as_str()).or_insert(0) += quantize(unit.size_bytes, quantum);
+    for (index, unit) in units.iter().enumerate() {
+        if open[index] && (always[index] || matches!(unit.force, Some(Force::Must | Force::Prefer))) {
+            *covered.entry(unit.volume.as_str()).or_insert(0) += quantize(unit.size_bytes, quantum);
+        }
     }
     let mut left: BTreeMap<&str, u64> = usable.iter().map(|group| (group.archive, room(moves, group.archive, quantum))).collect();
     let density = |group: &Usable| group.avoided / group.quanta as f64;

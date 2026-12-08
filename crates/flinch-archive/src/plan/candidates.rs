@@ -139,6 +139,7 @@ pub fn build(library: &Library, config: &PlannerConfig, model: &HazardModel) -> 
                 },
                 regret,
                 age_days: card.added_days_ago,
+                last_watched_days: card.last_watched_days,
                 finished_on_disk: !airing
                     && features.finished
                     && (card.added_days_ago >= config.grace_period_days as f32

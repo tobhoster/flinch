@@ -17,6 +17,7 @@ fn movie(id: u32, p_watch: f64) -> MediaCandidate {
         regret: Regret::new(p_watch, 1.0, 1.0),
         reason: String::new(),
         age_days: 400.0,
+        last_watched_days: None,
         exclusion: None,
         sequence: None,
         handed: false,

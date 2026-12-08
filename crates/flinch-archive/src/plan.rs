@@ -112,6 +112,9 @@ pub struct MediaCandidate {
     /// Why losing it is cheap, for the manifest.
     pub reason: String,
     pub age_days: f32,
+    /// Days since the last recorded play, if known.
+    #[serde(default)]
+    pub last_watched_days: Option<f32>,
     /// Everyone who played it finished, and the last play came after this
     /// copy arrived: the grace period, which gives a new download time to be
     /// watched, has done its job. A copy downloaded again after the plays
@@ -277,29 +280,45 @@ pub fn generate_plan(
                 .then_some(Exclusion::Grace { days: config.grace_period_days })
         })
     };
+    let always_evict = |candidate: &MediaCandidate| {
+        config.watched_reclaim_days.is_some_and(|days| {
+            candidate.finished_on_disk
+                && !candidate.protect
+                && candidate.force != Some(Force::Spare)
+                && candidate.last_watched_days.is_some_and(|watched| watched >= days as f32)
+        })
+    };
     let units: Vec<Unit> = candidates
         .iter()
-        .map(|candidate| Unit {
-            size_bytes: candidate.size_bytes,
-            regret: candidate.regret.value,
-            volume: candidate.volume.clone().unwrap_or_default(),
-            sequence: candidate.sequence.clone(),
-            selectable: exclusion(candidate).is_none(),
-            finished: candidate.finished_on_disk,
-            handed: candidate.handed,
-            // A rule never forces a pinned or partway item, whoever set it.
-            force: candidate.force.filter(|_| !candidate.protect),
+        .map(|candidate| {
+            let selectable = exclusion(candidate).is_none();
+            Unit {
+                size_bytes: candidate.size_bytes,
+                regret: candidate.regret.value,
+                volume: candidate.volume.clone().unwrap_or_default(),
+                sequence: candidate.sequence.clone(),
+                selectable,
+                finished: candidate.finished_on_disk,
+                handed: candidate.handed,
+                // A rule never forces a pinned or partway item, whoever set it.
+                force: candidate.force.filter(|_| !candidate.protect),
+                always_evict: selectable && always_evict(candidate),
+            }
         })
         .collect();
     let targets: BTreeMap<String, u64> = forecasts.iter().map(|f| (f.volume.clone(), f.forecast.target_reclaim_bytes)).collect();
-    let healthy = targets.values().all(|bytes| *bytes == 0);
-    let tier = archive::tier(candidates, archive, |c| exclusion(c).is_none() && !c.protect && !c.handed && c.force.is_none());
+    let proactive = units.iter().any(|unit| unit.selectable && unit.always_evict && unit.size_bytes > 0);
+    let healthy = targets.values().all(|bytes| *bytes == 0) && !proactive;
+    let tier =
+        archive::tier(candidates, archive, |c| exclusion(c).is_none() && !c.protect && !c.handed && c.force.is_none() && !always_evict(c));
     let (method, solver_error, chosen, moved) = if healthy {
         (None, None, Vec::new(), Vec::new())
     } else {
         let emergency = forecasts.iter().any(|f| f.forecast.is_emergency);
         let selection = knapsack::select_with_moves(&units, &targets, config.quantum_bytes(), emergency, &tier.moves);
-        (Some(selection.method), selection.solver_error, selection.chosen, selection.moved)
+        let nothing_planned = targets.values().all(|bytes| *bytes == 0) && selection.chosen.is_empty() && selection.moved.is_empty();
+        let method = (!nothing_planned).then_some(selection.method);
+        (method, selection.solver_error, selection.chosen, selection.moved)
     };
     let moves = tier.plan_moves(&moved, candidates);
 

@@ -16,6 +16,7 @@ fn unit(volume: &str, gib: u64, regret: f64) -> Unit {
         finished: false,
         handed: false,
         force: None,
+        always_evict: false,
     }
 }
 
