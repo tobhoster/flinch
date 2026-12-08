@@ -13,6 +13,7 @@ fn candidate(id: &str, volume: &str, gib: u64, regret: f64) -> MediaCandidate {
         regret: Regret::new(regret, 1.0, 1.0),
         reason: format!("{id} reason"),
         age_days: 400.0,
+        last_watched_days: None,
         exclusion: None,
         sequence: None,
         handed: false,
@@ -145,6 +146,81 @@ fn a_regret_that_is_not_a_number_is_refused_by_id() {
 fn user_weights_match_names_case_insensitively_and_default_to_one() {
     let config = PlannerConfig { user_weights: BTreeMap::from([("Ann".to_string(), 0.5)]), ..PlannerConfig::default() };
     assert_eq!((config.weight("ann"), config.weight("bo")), (0.5, 1.0));
+}
+
+#[rstest::rstest]
+#[case::milp(false)]
+#[case::emergency_greedy(true)]
+fn watched_reclaim_evicts_old_finished_items_on_healthy_volumes_and_fails_closed(#[case] emergency: bool) {
+    let config = PlannerConfig { watched_reclaim_days: Some(7), ..PlannerConfig::default() };
+    let old_done = MediaCandidate { finished_on_disk: true, last_watched_days: Some(10.0), ..candidate("old-done", "movies", 10, 0.5) };
+    let fresh_done = MediaCandidate { finished_on_disk: true, last_watched_days: Some(3.0), ..candidate("fresh-done", "movies", 10, 0.1) };
+    let unknown_date = MediaCandidate { finished_on_disk: true, last_watched_days: None, ..candidate("unknown-date", "movies", 10, 0.1) };
+    let pinned = MediaCandidate {
+        finished_on_disk: true,
+        last_watched_days: Some(30.0),
+        exclusion: Some(Exclusion::Pinned(Pin::Favorite)),
+        protect: true,
+        ..candidate("pinned", "movies", 10, 0.0)
+    };
+    let airing = MediaCandidate {
+        finished_on_disk: false,
+        last_watched_days: Some(30.0),
+        exclusion: Some(Exclusion::Airing),
+        protect: true,
+        ..candidate("airing", "movies", 10, 0.0)
+    };
+    let spared = MediaCandidate {
+        finished_on_disk: true,
+        last_watched_days: Some(30.0),
+        force: Some(Force::Spare),
+        ..candidate("spared", "movies", 10, 0.0)
+    };
+    let unwatched = candidate("unwatched", "movies", 20, 0.01);
+
+    let result = generate_eviction_plan(
+        &[old_done, fresh_done, unknown_date, pinned, airing, spared, unwatched],
+        &[forecast("movies", 0, emergency)],
+        &config,
+    )
+    .expect("valid plan");
+
+    assert_eq!(ids(&result), ["old-done"], "only finished item past threshold leaves on a healthy disk");
+    assert_eq!(result.kept["fresh-done"], Kept::Healthy);
+    assert_eq!(result.kept["unknown-date"], Kept::Healthy, "missing watch age fails closed");
+    assert_eq!(result.kept["spared"], Kept::Healthy, "soft keep is not overridden");
+    assert_eq!(result.kept["pinned"], Kept::Excluded(Exclusion::Pinned(Pin::Favorite)));
+    assert_eq!(result.kept["airing"], Kept::Excluded(Exclusion::Airing));
+}
+
+#[rstest::rstest]
+#[case::healthy_milp(0, false)]
+#[case::healthy_greedy(0, true)]
+#[case::constrained_milp(5, false)]
+#[case::constrained_greedy(5, true)]
+fn watched_reclaim_respects_season_order_and_never_drags_a_recent_prerequisite(#[case] target_gib: u64, #[case] emergency: bool) {
+    let config = PlannerConfig { watched_reclaim_days: Some(7), ..PlannerConfig::default() };
+    // Show A: S1 watched 10d ago, S2 watched 2d ago -> S1 may leave alone; S2 stays.
+    let a1 = MediaCandidate { finished_on_disk: true, last_watched_days: Some(10.0), ..season("show-a", 1, true, 0.4) };
+    let a2 = MediaCandidate { finished_on_disk: true, last_watched_days: Some(2.0), ..season("show-a", 2, true, 0.4) };
+    // Show B: S1 watched 2d ago, S2 watched 10d ago -> S2 depends on S1, so NEITHER is forced.
+    let b1 = MediaCandidate { finished_on_disk: true, last_watched_days: Some(2.0), ..season("show-b", 1, true, 5.0) };
+    let b2 = MediaCandidate { finished_on_disk: true, last_watched_days: Some(10.0), ..season("show-b", 2, true, 5.0) };
+    // An unwatched item that is NOT needed when a1 (10 GiB) already covers target_gib (0 or 5 GiB).
+    let unwatched = candidate("unwatched", "tv", 20, 0.05);
+
+    let result =
+        generate_eviction_plan(&[a1, a2, b1, b2, unwatched], &[forecast("tv", target_gib, emergency)], &config).expect("valid plan");
+
+    assert_eq!(ids(&result), ["show-a-s1"], "a1 leaves and covers target; b2 never drags b1");
+}
+
+#[test]
+fn watched_reclaim_config_validation_rejects_excessive_days() {
+    assert!(PlannerConfig { watched_reclaim_days: None, ..PlannerConfig::default() }.validate().is_ok());
+    assert!(PlannerConfig { watched_reclaim_days: Some(0), ..PlannerConfig::default() }.validate().is_ok());
+    assert!(PlannerConfig { watched_reclaim_days: Some(3_650), ..PlannerConfig::default() }.validate().is_ok());
+    assert!(PlannerConfig { watched_reclaim_days: Some(3_651), ..PlannerConfig::default() }.validate().is_err());
 }
 
 proptest! {

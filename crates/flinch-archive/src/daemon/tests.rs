@@ -14,6 +14,7 @@ fn candidate(id: &str, regret: f64) -> MediaCandidate {
         regret: Regret::new(regret, 1.0, 1.0),
         reason: String::new(),
         age_days: 400.0,
+        last_watched_days: None,
         exclusion: None,
         sequence: None,
         handed: false,

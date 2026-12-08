@@ -176,6 +176,10 @@ pub struct SeasonStats {
     pub total_episode_count: u32,
     #[serde(default, deserialize_with = "null_as_default")]
     pub size_on_disk: u64,
+    /// ISO datetime of the next episode scheduled to air in this season;
+    /// absent once the season has finished airing.
+    #[serde(default)]
+    pub next_airing: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -373,6 +377,7 @@ impl ArrMovie {
             episodes_total: None,
             episodes_watched: None,
             episodes_on_disk: None,
+            next_airing_epoch: None,
             is_watched: None,
             movie_year: self.year,
             show_title: None,
@@ -426,6 +431,7 @@ impl ArrSeries {
                 // Episode numbers need a per-series read; the daemon fills
                 // them for seasons whose plays could read as complete.
                 episodes_on_disk: None,
+                next_airing_epoch: stats.next_airing.as_deref().and_then(crate::presence::parse_utc),
                 is_watched: None,
                 movie_year: None,
                 show_title: Some(self.title.clone()),

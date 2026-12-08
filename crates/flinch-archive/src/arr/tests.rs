@@ -38,17 +38,35 @@ fn sonarr_series_flattens_to_one_card_per_season_with_files() {
         seasons: vec![
             SeriesSeason {
                 season_number: 1,
-                statistics: SeasonStats { episode_file_count: 8, episode_count: 8, total_episode_count: 8, size_on_disk: 1_000_000_000 },
+                statistics: SeasonStats {
+                    episode_file_count: 8,
+                    episode_count: 8,
+                    total_episode_count: 8,
+                    size_on_disk: 1_000_000_000,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             SeriesSeason {
                 season_number: 2,
-                statistics: SeasonStats { episode_file_count: 8, episode_count: 8, total_episode_count: 8, size_on_disk: 1_200_000_000 },
+                statistics: SeasonStats {
+                    episode_file_count: 8,
+                    episode_count: 8,
+                    total_episode_count: 8,
+                    size_on_disk: 1_200_000_000,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             SeriesSeason {
                 season_number: 3,
-                statistics: SeasonStats { episode_file_count: 0, episode_count: 8, total_episode_count: 8, size_on_disk: 0 },
+                statistics: SeasonStats {
+                    episode_file_count: 0,
+                    episode_count: 8,
+                    total_episode_count: 8,
+                    size_on_disk: 0,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ],
@@ -127,7 +145,13 @@ fn seasons_age_from_their_own_newest_file_and_count_only_episodes_on_disk() {
         added: Some("2023-01-01T00:00:00Z".to_string()),
         seasons: vec![SeriesSeason {
             season_number: 4,
-            statistics: SeasonStats { episode_file_count: 6, episode_count: 8, total_episode_count: 10, size_on_disk: 5 },
+            statistics: SeasonStats {
+                episode_file_count: 6,
+                episode_count: 8,
+                total_episode_count: 10,
+                size_on_disk: 5,
+                ..Default::default()
+            },
             files_added: Some("2026-12-01T00:00:00Z".to_string()),
             ..Default::default()
         }],
@@ -162,4 +186,38 @@ fn dwell_runs_from_the_span_covering_now_else_from_the_current_file() {
 fn the_operators_keep_tag_is_a_hard_guard() {
     let movie = ArrMovie { id: 8, title: "Kept".to_string(), size_on_disk: 1, has_file: true, keep: true, ..Default::default() };
     assert!(movie.to_card().expect("file present").is_favorite);
+}
+
+#[test]
+fn a_seasons_next_airing_timestamp_parses_into_next_airing_epoch() {
+    let show: ArrSeries = serde_json::from_str(
+        r#"{
+            "id": 19,
+            "title": "Airing Drama",
+            "seriesType": "standard",
+            "seasons": [
+                {
+                    "seasonNumber": 2,
+                    "statistics": { "episodeFileCount": 8, "episodeCount": 8, "totalEpisodeCount": 8, "sizeOnDisk": 100 }
+                },
+                {
+                    "seasonNumber": 3,
+                    "statistics": {
+                        "episodeFileCount": 2,
+                        "episodeCount": 2,
+                        "totalEpisodeCount": 9,
+                        "sizeOnDisk": 100,
+                        "nextAiring": "2026-12-12T01:00:00Z"
+                    }
+                }
+            ]
+        }"#,
+    )
+    .expect("series with nextAiring parses");
+    let cards = show.to_cards();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0].id, "sonarr-19-s2");
+    assert_eq!(cards[0].next_airing_epoch, None);
+    assert_eq!(cards[1].id, "sonarr-19-s3");
+    assert_eq!(cards[1].next_airing_epoch, crate::presence::parse_utc("2026-12-12T01:00:00Z"));
 }

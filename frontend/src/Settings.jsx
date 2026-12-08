@@ -47,6 +47,7 @@ const NUMERIC = [
   ['capacity', 'max_capacity_bytes', 'Max capacity', { ...BYTES, ok: (v) => v > 0, optional: true }],
   ['planner', 'quantum_mb', 'Quantum (1–10240 MiB)', inRange(1, 10240)],
   ['planner', 'grace_period_days', 'Grace period (0–3650 days)', inRange(0, 3650)],
+  ['planner', 'watched_reclaim_days', 'Watched cleanup (0–3650 days)', { ...inRange(0, 3650), optional: true }],
   ['embedding', 'dimensions', 'Embedding dimensions (0, or 32–4096)', { ok: dimensionsOk }],
   ['embedding', 'daily_budget', 'Embedding budget (1–20000 titles)', inRange(1, 20000)],
   ['taste', 'judge_daily_budget', 'Taste judge budget (1–20000 questions)', inRange(1, 20000)],
@@ -288,6 +289,10 @@ export default function Settings({ status }) {
           </Row>
           <Row label="Grace period" htmlFor="planner.grace_period_days" term="grace_period" help="Newer items are never picked.">
             <NumberField {...numIn('planner', 'grace_period_days', { min: 0, max: 3650, step: 1 })} unit="days" />
+          </Row>
+          <Row label="Watched cleanup" htmlFor="planner.watched_reclaim_days" term="watched_reclaim"
+            help="Evict finished items this many days after the last watch even while disks are healthy. Blank evicts only when storage needs space.">
+            <NumberField {...numIn('planner', 'watched_reclaim_days', { min: 0, max: 3650, step: 1 })} unit="days" />
           </Row>
           <Row label="Quantum" htmlFor="planner.quantum_mb" help="Size step the solver rounds to. Larger is faster, coarser.">
             <NumberField {...numIn('planner', 'quantum_mb', { min: 1, max: 10240, step: 1 })} unit="MiB" />

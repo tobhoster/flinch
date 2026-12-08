@@ -18,6 +18,7 @@ fn season(index: u32, played: bool, p_watch: f64) -> (MediaCandidate, Facts) {
         regret,
         reason: String::new(),
         age_days: 400.0,
+        last_watched_days: None,
         exclusion: None,
         sequence: Some(Sequence { group: "sonarr-7".to_string(), index, played }),
         handed: false,

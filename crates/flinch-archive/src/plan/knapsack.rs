@@ -85,6 +85,9 @@ pub struct Unit {
     /// What an operator rule asks: taken first, or taken whenever its volume
     /// needs space. The caller never sets it on an excluded or protected unit.
     pub force: Option<Force>,
+    /// Selected even on a healthy volume (proactive watched-item cleanup),
+    /// subject to precedence chains (never drags a non-proactive prerequisite).
+    pub always_evict: bool,
 }
 
 /// What an operator rule asks of a unit ([`crate::rules`]).
@@ -164,13 +167,27 @@ fn edges(units: &[Unit], open: &mut [bool]) -> Vec<(usize, usize)> {
 }
 
 /// Selectable units and their edges. A unit on a volume with no target is a
-/// fixed zero: nothing asks for its bytes, so it stays, and so does everything
-/// that depends on it.
+/// fixed zero unless `always_evict` is set: nothing asks for its bytes, so it
+/// stays, and so does everything that depends on it.
 fn chains(units: &[Unit], targets: &BTreeMap<String, u64>) -> (Vec<(usize, usize)>, Vec<bool>) {
-    let wanted = |unit: &Unit| targets.get(&unit.volume).is_some_and(|bytes| *bytes > 0);
+    let wanted = |unit: &Unit| targets.get(&unit.volume).is_some_and(|bytes| *bytes > 0 || unit.always_evict);
     let mut open: Vec<bool> = units.iter().map(|unit| unit.selectable && unit.size_bytes > 0 && wanted(unit)).collect();
     let edges = edges(units, &mut open);
     (edges, open)
+}
+
+/// Proactive units whose entire prerequisite chain is also proactive: a later
+/// season never pulls an earlier non-proactive season out ahead of its window.
+fn close_always_evict(units: &[Unit], open: &[bool]) -> Vec<bool> {
+    let mut always: Vec<bool> = units.iter().zip(open).map(|(unit, &is_open)| is_open && unit.always_evict).collect();
+    for members in oriented_chains(units) {
+        if let Some(last_non_always) = members.iter().rposition(|&index| !always[index]) {
+            for &index in &members[..last_non_always] {
+                always[index] = false;
+            }
+        }
+    }
+    always
 }
 
 /// Bytes rounded up to whole quanta.
@@ -192,6 +209,7 @@ pub fn select(units: &[Unit], targets: &BTreeMap<String, u64>, quantum: u64, eme
 /// archive instead of its members leaving (see [`moves`]).
 pub fn select_with_moves(units: &[Unit], targets: &BTreeMap<String, u64>, quantum: u64, emergency: bool, moves: &Moves) -> Selection {
     let (edges, open) = chains(units, targets);
+    let always = close_always_evict(units, &open);
     let need: BTreeMap<&str, u64> = targets
         .iter()
         .filter(|(_, bytes)| **bytes > 0)
@@ -206,21 +224,21 @@ pub fn select_with_moves(units: &[Unit], targets: &BTreeMap<String, u64>, quantu
         })
         .filter(|(_, quanta)| *quanta > 0)
         .collect();
-    if need.is_empty() {
+    if need.is_empty() && !always.iter().any(|&a| a) {
         let method = if emergency { Method::Emergency } else { Method::Milp };
         return Selection { chosen: Vec::new(), method, solver_error: None, moved: Vec::new() };
     }
     let usable = moves::usable(units, &open, moves, quantum);
     let fallback = |method, solver_error| {
-        let taken = moves::greedy_moves(units, &open, &need, quantum, &usable, moves);
+        let taken = moves::greedy_moves(units, &open, &always, &need, quantum, &usable, moves);
         let rest = moves::remainder(&open, &edges, &need, &usable, &taken);
         let moved = taken.iter().map(|&index| usable[index].group).collect();
-        Selection { chosen: greedy(units, &rest.open, &rest.edges, &rest.need, quantum), method, solver_error, moved }
+        Selection { chosen: greedy(units, &rest.open, &always, &rest.edges, &rest.need, quantum), method, solver_error, moved }
     };
     if emergency {
         return fallback(Method::Emergency, None);
     }
-    match milp(units, &open, &edges, &need, quantum, (&usable, moves)) {
+    match milp(units, &open, &always, &edges, &need, quantum, (&usable, moves)) {
         Ok((chosen, moved)) => Selection { chosen, method: Method::Milp, solver_error: None, moved },
         Err(error) => fallback(Method::SolverFallback, Some(error.to_string())),
     }
@@ -241,13 +259,14 @@ fn objective_weight(unit: &Unit) -> f64 {
 fn milp(
     units: &[Unit],
     open: &[bool],
+    always: &[bool],
     edges: &[(usize, usize)],
     need: &BTreeMap<&str, u64>,
     quantum: u64,
     (usable, moves): (&[Usable], &Moves),
 ) -> Result<(Vec<usize>, Vec<usize>), good_lp::ResolutionError> {
     let mut problem = ProblemVariables::new();
-    // Open units are exactly those on a volume with a target (see [`chains`]).
+    // Open units are those on a volume with a target, or proactive always-evict units.
     let vars: HashMap<usize, Variable> =
         (0..units.len()).filter(|&index| open[index]).map(|index| (index, problem.add(variable().binary()))).collect();
     let m = moves::variables(&mut problem, usable);
@@ -258,7 +277,7 @@ fn milp(
     // the second turns on, which every spared unit needs. A move handles its
     // members: it waits behind preferred units, and counts as taken for a
     // spared one.
-    let tier = tiers(units, open, edges);
+    let tier = tiers(units, open, always, edges);
     let mut switches: Vec<(Variable, Vec<Expression>, Vec<Expression>)> = Vec::new();
     for volume in need.keys() {
         let on: Vec<(usize, Variable)> =
@@ -305,7 +324,7 @@ fn milp(
     }
     // Taking everything open meets every row, so these keep the program feasible.
     for (&index, &x) in &vars {
-        if units[index].force == Some(Force::Must) {
+        if units[index].force == Some(Force::Must) || always[index] {
             model = model.with(constraint!(x >= 1));
         }
     }
@@ -338,7 +357,8 @@ pub fn release_order(units: &[Unit], chosen: &[usize]) -> Vec<(usize, Option<usi
         open[index] = true;
     }
     let edges = edges(units, &mut open);
-    let tier = tiers(units, &open, &edges);
+    let always = close_always_evict(units, &open);
+    let tier = tiers(units, &open, &always, &edges);
     release(units, &open, &edges, &tier, |_| Step::Take)
 }
 

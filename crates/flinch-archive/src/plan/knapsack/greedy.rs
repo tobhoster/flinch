@@ -48,19 +48,19 @@ impl Ord for Ready {
 /// The tier of a must-go unit and of every prerequisite its chain gives it.
 const MUST: u8 = 4;
 
-/// Each unit's rank: [`MUST`] for a must-go open unit and the open units it
-/// depends on, 3 for a preferred one, 2 for a finished one, 0 for a spared
-/// one, else 1.
-pub(super) fn tiers(units: &[Unit], open: &[bool], edges: &[(usize, usize)]) -> Vec<u8> {
+/// Each unit's rank: [`MUST`] for a must-go or proactive open unit and the
+/// open units it depends on, 3 for a preferred one, 2 for a finished one, 0
+/// for a spared one, else 1.
+pub(super) fn tiers(units: &[Unit], open: &[bool], always: &[bool], edges: &[(usize, usize)]) -> Vec<u8> {
     let blocked_by: HashMap<usize, usize> = edges.iter().copied().collect();
     let mut tier: Vec<u8> = units
         .iter()
-        .zip(open)
-        .map(|(unit, &open)| match (open, unit.force) {
-            (true, Some(Force::Must)) => MUST,
-            (true, Some(Force::Prefer)) => 3,
-            (true, Some(Force::Spare)) => 0,
-            (true, None) if unit.finished => 2,
+        .enumerate()
+        .map(|(index, unit)| match (open[index], always[index], unit.force) {
+            (true, true, _) | (true, false, Some(Force::Must)) => MUST,
+            (true, false, Some(Force::Prefer)) => 3,
+            (true, false, Some(Force::Spare)) => 0,
+            (true, false, None) if unit.finished => 2,
             _ => 1,
         })
         .collect();
@@ -129,8 +129,15 @@ pub(super) fn release(
 
 /// Greedy cover: every must-go unit and its prerequisites, then the best ready
 /// unit on a volume still short of its target.
-pub(super) fn greedy(units: &[Unit], open: &[bool], edges: &[(usize, usize)], need: &BTreeMap<&str, u64>, quantum: u64) -> Vec<usize> {
-    let tier = tiers(units, open, edges);
+pub(super) fn greedy(
+    units: &[Unit],
+    open: &[bool],
+    always: &[bool],
+    edges: &[(usize, usize)],
+    need: &BTreeMap<&str, u64>,
+    quantum: u64,
+) -> Vec<usize> {
+    let tier = tiers(units, open, always, edges);
     let mut must_left = tier.iter().filter(|&&tier| tier == MUST).count();
     let mut covered: BTreeMap<&str, u64> = BTreeMap::new();
     let short =

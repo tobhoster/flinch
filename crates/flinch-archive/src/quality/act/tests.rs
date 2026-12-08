@@ -18,6 +18,7 @@ fn advised(id: &str, gib: u64) -> MediaCandidate {
         regret: Regret::new(0.3, 1.0, 1.0),
         reason: String::new(),
         age_days: 400.0,
+        last_watched_days: None,
         exclusion: None,
         sequence: None,
         handed: false,

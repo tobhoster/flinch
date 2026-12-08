@@ -111,9 +111,11 @@ pub fn build(library: &Library, config: &PlannerConfig, model: &HazardModel) -> 
             } else {
                 None
             };
+            let airing = season && card.next_airing_epoch.is_some_and(|epoch| epoch > library.now);
             let exclusion = pin
                 .map(Exclusion::Pinned)
                 .or_else(|| features.partway.then_some(Exclusion::Partway))
+                .or_else(|| airing.then_some(Exclusion::Airing))
                 .or_else(|| {
                     if !library.in_plex.contains(&card.id) {
                         Some(Exclusion::NotInPlex)
@@ -137,14 +139,16 @@ pub fn build(library: &Library, config: &PlannerConfig, model: &HazardModel) -> 
                 },
                 regret,
                 age_days: card.added_days_ago,
-                finished_on_disk: features.finished
+                last_watched_days: card.last_watched_days,
+                finished_on_disk: !airing
+                    && features.finished
                     && (card.added_days_ago >= config.grace_period_days as f32
                         || card.last_watched_days.is_none_or(|days| days <= card.added_days_ago)),
                 exclusion,
                 sequence: season.then(|| sequence(card, played)).flatten(),
                 handed: library.handed.contains(&card.id),
                 announce: watch.is_none_or(|entry| entry.progress < COMPLETE),
-                protect: pin.is_some() || features.partway,
+                protect: pin.is_some() || features.partway || airing,
                 quality: crate::quality::advise(
                     &regret,
                     &crate::quality::Item {
