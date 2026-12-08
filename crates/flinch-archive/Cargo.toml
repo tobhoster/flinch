@@ -23,7 +23,7 @@ libc = "0.2"
 # answer keys (taste/judge.rs) are ring's SHA-256 too. Both are already
 # in the tree (rustls, flinch-web's sign-in); nothing new is fetched.
 ring = "0.17"
-base64 = "0.22"
+base64 = "0.23"
 # Profilarr Compliant Databases (trash/pcd) ship as SQL ops replayed into
 # SQLite; an in-memory database with ATTACH disabled reads them.
 rusqlite = { version = "0.43", features = ["bundled", "limits"] }
