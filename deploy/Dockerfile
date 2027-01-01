@@ -20,7 +20,7 @@ COPY crates ./crates
 RUN cargo build --release --locked -p flinch-archive --bin flinch-arrd --bin flinch-fit \
     && cargo build --release --locked -p flinch-web --bin flinch-web --bin flinch-demo
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata libstdc++ libgcc && adduser -D -u 1000 flinch
 WORKDIR /data
 COPY --from=builder /build/target/release/flinch-arrd /usr/local/bin/flinch-arrd
