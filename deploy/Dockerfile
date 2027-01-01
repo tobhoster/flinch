@@ -8,7 +8,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ .
 RUN npm run build
 
-FROM rust:1.98-alpine@sha256:7cc1c22d77d9432f7fe012a70e6d3e555af54c2a6832700ed7d553f1769ae89f AS builder
+FROM rust:1.100-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS builder
 WORKDIR /build
 # cmake, g++ and libclang (bindgen) build HiGHS, the eviction planner's MILP solver, from source.
 RUN apk add --no-cache musl-dev cmake g++ make clang-dev
